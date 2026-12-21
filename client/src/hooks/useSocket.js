@@ -1,0 +1,32 @@
+import { useEffect, useRef } from "react";
+import { io } from "socket.io-client";
+import { API_URL } from "../api.js";
+
+const EVENTS = {
+  new_message: "onNewMessage",
+  user_typing: "onTyping",
+  user_stop_typing: "onStopTyping",
+  user_online: "onOnline",
+  user_offline: "onOffline",
+  online_users: "onOnlineUsers",
+};
+
+export default function useSocket(token, handlers) {
+  const socketRef = useRef(null);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers; // always call the latest handlers (no stale state)
+
+  useEffect(() => {
+    if (!token) return;
+    const socket = io(API_URL, { auth: { token } });
+    socketRef.current = socket;
+
+    Object.entries(EVENTS).forEach(([event, name]) => {
+      socket.on(event, (...args) => handlersRef.current[name]?.(...args));
+    });
+
+    return () => socket.disconnect();
+  }, [token]);
+
+  return socketRef;
+}
