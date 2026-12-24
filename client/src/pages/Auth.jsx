@@ -6,6 +6,7 @@ export default function Auth({ onAuth }) {
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const isLogin = mode === "login";
 
   const change = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
@@ -17,38 +18,79 @@ export default function Auth({ onAuth }) {
       const { data } = await api.post(`/auth/${mode}`, form);
       onAuth(data);
     } catch (err) {
-      setError(err.response?.data?.message || "Something went wrong");
+      setError(
+        err.response?.data?.message ||
+          (err.request ? "Can't reach the server. Check that it's running and try again." : "Something went wrong. Try again.")
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  const switchMode = () => {
+    setMode(isLogin ? "register" : "login");
+    setError("");
+  };
+
   return (
-    <div className="auth-wrap">
-      <form className="auth-card" onSubmit={submit}>
-        <h1>{mode === "login" ? "Welcome back" : "Create account"}</h1>
-        {mode === "register" && (
-          <input name="name" placeholder="Name" value={form.name} onChange={change} required />
-        )}
-        <input name="email" type="email" placeholder="Email" value={form.email} onChange={change} required />
-        <input
-          name="password"
-          type="password"
-          placeholder="Password"
-          value={form.password}
-          onChange={change}
-          required
-          minLength={6}
-        />
-        {error && <p className="error">{error}</p>}
-        <button disabled={loading}>{loading ? "Please wait..." : mode === "login" ? "Log in" : "Sign up"}</button>
-        <p className="switch">
-          {mode === "login" ? "No account?" : "Already have an account?"}{" "}
-          <span onClick={() => setMode(mode === "login" ? "register" : "login")}>
-            {mode === "login" ? "Sign up" : "Log in"}
-          </span>
-        </p>
-      </form>
+    <div className="auth">
+      <aside className="auth-art">
+        <h1>Talk to anyone the moment they’re online.</h1>
+        <div className="thread" aria-hidden="true">
+          <div className="msg theirs first last"><div className="bubble">Are we still on for the demo at 4?</div></div>
+          <div className="msg mine first"><div className="bubble">Yes, pushing the last fix now.</div></div>
+          <div className="msg mine last"><div className="bubble">Give me five minutes.</div></div>
+          <div className="msg theirs first last">
+            <div className="bubble typing-bubble"><i /><i /><i /></div>
+          </div>
+        </div>
+      </aside>
+
+      <main className="auth-main">
+        <form className="auth-form" onSubmit={submit}>
+          <h2>{isLogin ? "Log in" : "Create your account"}</h2>
+          <p className="sub">
+            {isLogin ? "Pick up your conversations where you left them." : "It takes a few seconds."}
+          </p>
+
+          {!isLogin && (
+            <label className="field">
+              <span>Name</span>
+              <input name="name" value={form.name} onChange={change} autoComplete="name" required />
+            </label>
+          )}
+          <label className="field">
+            <span>Email</span>
+            <input name="email" type="email" value={form.email} onChange={change} autoComplete="email" required />
+          </label>
+          <label className="field">
+            <span>Password</span>
+            <input
+              name="password"
+              type="password"
+              value={form.password}
+              onChange={change}
+              minLength={6}
+              autoComplete={isLogin ? "current-password" : "new-password"}
+              required
+            />
+            {!isLogin && <small>At least 6 characters.</small>}
+          </label>
+
+          {error && <p className="error" role="alert">{error}</p>}
+
+          <button className="primary" disabled={loading}>
+            {loading ? "Please wait…" : isLogin ? "Log in" : "Create account"}
+          </button>
+
+          <p className="switch">
+            {isLogin ? "New here?" : "Already have an account?"}{" "}
+            <button type="button" className="text-btn" onClick={switchMode}>
+              {isLogin ? "Create an account" : "Log in"}
+            </button>
+          </p>
+        </form>
+      </main>
     </div>
   );
 }

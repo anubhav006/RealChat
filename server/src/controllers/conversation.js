@@ -1,5 +1,6 @@
 import Conversation from "../models/Conversation.js";
 import User from "../models/User.js";
+import Message from "../models/Message.js";
 
 export const searchUsers = async (req, res) => {
   const q = req.query.search || "";
@@ -38,8 +39,21 @@ export const createConversation = async (req, res) => {
 
 export const getMyConversations = async (req, res) => {
   const convos = await Conversation.find({ members: req.userId })
-    .populate("members", "name avatar")
+    .populate("members", "name avatar lastSeen")
     .populate("lastMessage")
-    .sort({ updatedAt: -1 });
-  res.json(convos);
+    .sort({ updatedAt: -1 })
+    .lean();
+
+  // unread = messages from others that I have not read yet
+  const withUnread = await Promise.all(
+    convos.map(async (c) => ({
+      ...c,
+      unread: await Message.countDocuments({
+        conversationId: c._id,
+        sender: { $ne: req.userId },
+        readBy: { $ne: req.userId },
+      }),
+    }))
+  );
+  res.json(withUnread);
 };

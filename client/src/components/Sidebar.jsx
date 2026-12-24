@@ -1,19 +1,31 @@
 import { useEffect, useState } from "react";
 import api from "../api.js";
-import { convoTitle, otherMember } from "../utils.js";
+import { convoTitle, formatListTime, otherMember } from "../utils.js";
+import Avatar from "./Avatar.jsx";
+import { CloseIcon, LogoutIcon, SearchIcon } from "./Icons.jsx";
 
 export default function Sidebar({ user, convos, activeId, unread, online, onSelect, onStartChat, onLogout }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const q = query.trim();
 
   useEffect(() => {
-    if (!query.trim()) return setResults([]);
+    if (!q) {
+      setResults([]);
+      return;
+    }
+    setSearching(true);
     const t = setTimeout(async () => {
-      const { data } = await api.get("/conversations/users", { params: { search: query } });
-      setResults(data);
+      try {
+        const { data } = await api.get("/conversations/users", { params: { search: q } });
+        setResults(data);
+      } finally {
+        setSearching(false);
+      }
     }, 300);
     return () => clearTimeout(t);
-  }, [query]);
+  }, [q]);
 
   const start = (id) => {
     setQuery("");
@@ -23,57 +35,85 @@ export default function Sidebar({ user, convos, activeId, unread, online, onSele
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-head">
-        <strong>{user.name}</strong>
-        <button className="link" onClick={onLogout}>Logout</button>
+      <div className="sidebar-top">
+        <h1>Messages</h1>
+        <label className="search">
+          <SearchIcon width={18} height={18} />
+          <input
+            placeholder="Find a person by name or email"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label="Find a person"
+          />
+          {query && (
+            <button type="button" className="icon-btn" onClick={() => setQuery("")} aria-label="Clear search">
+              <CloseIcon width={16} height={16} />
+            </button>
+          )}
+        </label>
       </div>
 
-      <input
-        className="search"
-        placeholder="Search users by name or email"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-
-      {query.trim() ? (
-        <div className="list">
-          {results.length === 0 && <p className="muted pad">No users found</p>}
-          {results.map((u) => (
-            <div key={u._id} className="item" onClick={() => start(u._id)}>
-              <div className="avatar">{u.name[0]?.toUpperCase()}</div>
-              <div className="meta">
-                <div className="name">{u.name}</div>
-                <div className="preview">{u.email}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="list">
-          {convos.length === 0 && <p className="muted pad">No chats yet. Search a user above.</p>}
-          {convos.map((c) => {
+      <div className="list">
+        {q ? (
+          <>
+            {!searching && results.length === 0 && (
+              <p className="hint">No one matches “{q}”. Check the spelling or try their email.</p>
+            )}
+            {results.map((u) => (
+              <button key={u._id} className="item" onClick={() => start(u._id)}>
+                <Avatar name={u.name} online={online.has(u._id)} />
+                <div className="meta">
+                  <div className="row">
+                    <span className="name">{u.name}</span>
+                  </div>
+                  <div className="preview">{u.email}</div>
+                </div>
+              </button>
+            ))}
+          </>
+        ) : convos.length === 0 ? (
+          <p className="hint">No chats yet. Find someone above to start your first conversation.</p>
+        ) : (
+          convos.map((c) => {
             const other = otherMember(c, user.id);
-            const isOnline = !c.isGroup && online.has(other?._id);
+            const title = convoTitle(c, user.id);
+            const last = c.lastMessage;
+            const count = unread[c._id] || 0;
             return (
-              <div
+              <button
                 key={c._id}
                 className={`item ${c._id === activeId ? "active" : ""}`}
                 onClick={() => onSelect(c._id)}
               >
-                <div className="avatar">
-                  {convoTitle(c, user.id)[0]?.toUpperCase()}
-                  {isOnline && <span className="dot" />}
-                </div>
+                <Avatar name={title} online={!c.isGroup && online.has(other?._id)} />
                 <div className="meta">
-                  <div className="name">{convoTitle(c, user.id)}</div>
-                  <div className="preview">{c.lastMessage?.text || "No messages yet"}</div>
+                  <div className="row">
+                    <span className="name">{title}</span>
+                    <span className="stamp">{formatListTime(last?.createdAt)}</span>
+                  </div>
+                  <div className="row">
+                    <span className={`preview ${count ? "strong" : ""}`}>
+                      {last ? `${last.sender === user.id ? "You: " : ""}${last.text}` : "No messages yet"}
+                    </span>
+                    {count > 0 && <span className="badge">{count > 99 ? "99+" : count}</span>}
+                  </div>
                 </div>
-                {unread[c._id] > 0 && <span className="badge">{unread[c._id]}</span>}
-              </div>
+              </button>
             );
-          })}
+          })
+        )}
+      </div>
+
+      <div className="me">
+        <Avatar name={user.name} size={36} />
+        <div className="me-meta">
+          <span className="name">{user.name}</span>
+          <span className="preview">{user.email}</span>
         </div>
-      )}
+        <button className="icon-btn" onClick={onLogout} aria-label="Log out" title="Log out">
+          <LogoutIcon />
+        </button>
+      </div>
     </aside>
   );
 }

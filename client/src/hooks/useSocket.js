@@ -9,6 +9,10 @@ const EVENTS = {
   user_online: "onOnline",
   user_offline: "onOffline",
   online_users: "onOnlineUsers",
+  messages_read: "onMessagesRead",
+  connect: "onConnect",
+  disconnect: "onDisconnect",
+  connect_error: "onDisconnect",
 };
 
 export default function useSocket(token, handlers) {

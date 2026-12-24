@@ -11,6 +11,9 @@ import messageRoutes from "./src/routes/message.js";
 import conversationRoutes from "./src/routes/conversation.js";
 import Message from "./src/models/Message.js";
 import Conversation from "./src/models/Conversation.js";
+import User from "./src/models/User.js";
+
+process.on("unhandledRejection", (err) => console.error("Unhandled rejection:", err));
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_URL }));
@@ -22,11 +25,10 @@ app.use("/api/conversations", conversationRoutes);
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: process.env.CLIENT_URL } });
 
-// 1. Authenticate every socket connection
+// Authenticate every socket connection
 io.use((socket, next) => {
   try {
-    const token = socket.handshake.auth.token;
-    socket.userId = jwt.verify(token, process.env.JWT_SECRET).id;
+    socket.userId = jwt.verify(socket.handshake.auth.token, process.env.JWT_SECRET).id;
     next();
   } catch {
     next(new Error("Unauthorized"));
@@ -35,45 +37,87 @@ io.use((socket, next) => {
 
 const onlineUsers = new Map(); // userId -> Set of socket ids (move to Redis later)
 
-io.on("connection", async (socket) => {
+// Each user has a personal room "user:<id>". We emit to members' personal rooms,
+// so brand-new conversations work instantly without joining rooms manually.
+io.on("connection", (socket) => {
   const { userId } = socket;
+  socket.join(`user:${userId}`);
 
-  // presence
-  if (!onlineUsers.has(userId)) onlineUsers.set(userId, new Set());
+  const wasOffline = !onlineUsers.has(userId);
+  if (wasOffline) onlineUsers.set(userId, new Set());
   onlineUsers.get(userId).add(socket.id);
-  io.emit("user_online", userId);
 
-  // auto-join all of this user's conversation rooms
-  const convos = await Conversation.find({ members: userId }).select("_id");
-  convos.forEach((c) => socket.join(c._id.toString()));
+  socket.emit("online_users", [...onlineUsers.keys()]);
+  if (wasOffline) socket.broadcast.emit("user_online", userId);
 
-  socket.on("send_message", async ({ conversationId, text }, ack) => {
-    // verify membership, never trust the client
-    const convo = await Conversation.findOne({ _id: conversationId, members: userId });
-    if (!convo) return ack?.({ error: "Not a member" });
+  socket.on("send_message", async ({ conversationId, text } = {}, ack) => {
+    try {
+      if (!text?.trim()) return ack?.({ error: "Empty message" });
 
-    const message = await Message.create({ conversationId, sender: userId, text, readBy: [userId] });
-    await Conversation.findByIdAndUpdate(conversationId, { lastMessage: message._id });
+      // verify membership, never trust the client
+      const convo = await Conversation.findOne({ _id: conversationId, members: userId }).select("members");
+      if (!convo) return ack?.({ error: "Not a member" });
 
-    io.to(conversationId).emit("new_message", message);
-    ack?.({ ok: true, message });
+      const message = await Message.create({
+        conversationId,
+        sender: userId,
+        text: text.trim(),
+        readBy: [userId],
+      });
+      await Conversation.findByIdAndUpdate(conversationId, { lastMessage: message._id });
+
+      convo.members.forEach((m) => io.to(`user:${m}`).emit("new_message", message));
+      ack?.({ ok: true });
+    } catch (err) {
+      console.error(err);
+      ack?.({ error: "Failed to send" });
+    }
   });
 
-  socket.on("typing", ({ conversationId }) => {
-    socket.to(conversationId).emit("user_typing", { conversationId, userId });
+  socket.on("mark_read", async ({ conversationId } = {}) => {
+    try {
+      const convo = await Conversation.findOne({ _id: conversationId, members: userId })
+        .select("members")
+        .lean();
+      if (!convo) return;
+      const res = await Message.updateMany(
+        { conversationId, sender: { $ne: userId }, readBy: { $ne: userId } },
+        { $addToSet: { readBy: userId } }
+      );
+      if (res.modifiedCount > 0) {
+        convo.members.forEach((m) =>
+          io.to(`user:${m}`).emit("messages_read", { conversationId, userId })
+        );
+      }
+    } catch (err) {
+      console.error(err);
+    }
   });
 
-  socket.on("stop_typing", ({ conversationId }) => {
-    socket.to(conversationId).emit("user_stop_typing", { conversationId, userId });
-  });
+  const relayTyping = (event) => async ({ conversationId } = {}) => {
+    try {
+      const convo = await Conversation.findOne({ _id: conversationId, members: userId })
+        .select("members")
+        .lean();
+      if (!convo) return;
+      convo.members
+        .filter((m) => String(m) !== userId)
+        .forEach((m) => io.to(`user:${m}`).emit(event, { conversationId, userId }));
+    } catch {}
+  };
+  socket.on("typing", relayTyping("user_typing"));
+  socket.on("stop_typing", relayTyping("user_stop_typing"));
 
   socket.on("disconnect", () => {
     const sockets = onlineUsers.get(userId);
-    sockets.delete(socket.id);
-    if (sockets.size === 0) {
+    sockets?.delete(socket.id);
+    if (sockets && sockets.size === 0) {
       onlineUsers.delete(userId);
-      io.emit("user_offline", userId);
+      const lastSeen = new Date();
+      User.findByIdAndUpdate(userId, { lastSeen }).catch(() => {});
+      io.emit("user_offline", { userId, lastSeen });
     }
+    console.log(`- disconnected ${userId} (online users: ${onlineUsers.size})`);
   });
 });
 

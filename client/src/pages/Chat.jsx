@@ -15,6 +15,8 @@ export default function Chat({ session, onLogout }) {
   const [online, setOnline] = useState(new Set());
   const [typing, setTyping] = useState({});
   const [unread, setUnread] = useState({});
+  const [loadingMsgs, setLoadingMsgs] = useState(false);
+  const [connected, setConnected] = useState(true);
 
   const activeRef = useRef(null);
   const convosRef = useRef([]);
@@ -25,17 +27,35 @@ export default function Chat({ session, onLogout }) {
   const loadConvos = useCallback(async () => {
     const { data } = await api.get("/conversations");
     setConvos(data);
+    // unread counts come from the database, so they survive refresh and logout
+    setUnread(
+      Object.fromEntries(data.map((c) => [c._id, c._id === activeRef.current ? 0 : c.unread || 0]))
+    );
   }, []);
 
   useEffect(() => {
     loadConvos();
   }, [loadConvos]);
 
+  function markRead(conversationId) {
+    socketRef.current?.emit("mark_read", { conversationId });
+  }
+
+  // when you come back to this window, mark the open chat as read
+  useEffect(() => {
+    const onFocus = () => activeRef.current && markRead(activeRef.current);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
   const socketRef = useSocket(token, {
     onNewMessage: (msg) => {
+      const fromOther = msg.sender !== user.id;
       if (msg.conversationId === activeRef.current) {
         setMessages((prev) => (prev.some((m) => m._id === msg._id) ? prev : [...prev, msg]));
-      } else if (msg.sender !== user.id) {
+        if (fromOther && document.hasFocus()) markRead(msg.conversationId);
+        else if (fromOther) setUnread((u) => ({ ...u, [msg.conversationId]: (u[msg.conversationId] || 0) + 1 }));
+      } else if (fromOther) {
         setUnread((u) => ({ ...u, [msg.conversationId]: (u[msg.conversationId] || 0) + 1 }));
       }
       setTyping((t) => ({ ...t, [msg.conversationId]: null }));
@@ -50,27 +70,56 @@ export default function Chat({ session, onLogout }) {
         ]);
       }
     },
+    onMessagesRead: ({ conversationId, userId }) => {
+      if (userId === user.id) {
+        setUnread((u) => ({ ...u, [conversationId]: 0 })); // I read it on another device/tab
+        return;
+      }
+      if (conversationId !== activeRef.current) return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.sender === user.id && !m.readBy?.includes(userId)
+            ? { ...m, readBy: [...(m.readBy || []), userId] }
+            : m
+        )
+      );
+    },
     onTyping: ({ conversationId, userId }) => setTyping((t) => ({ ...t, [conversationId]: userId })),
     onStopTyping: ({ conversationId }) => setTyping((t) => ({ ...t, [conversationId]: null })),
+    onConnect: () => setConnected(true),
+    onDisconnect: () => setConnected(false),
     onOnlineUsers: (ids) => setOnline(new Set(ids)),
     onOnline: (id) => setOnline((s) => new Set(s).add(id)),
-    onOffline: (id) =>
+    onOffline: ({ userId, lastSeen }) => {
       setOnline((s) => {
         const next = new Set(s);
-        next.delete(id);
+        next.delete(userId);
         return next;
-      }),
+      });
+      setConvos((prev) =>
+        prev.map((c) => ({
+          ...c,
+          members: c.members.map((m) => (m._id === userId ? { ...m, lastSeen } : m)),
+        }))
+      );
+    },
   });
 
   const openConvo = async (id) => {
     setActiveId(id);
     setMessages([]);
     setHasMore(false);
+    setLoadingMsgs(true);
     setUnread((u) => ({ ...u, [id]: 0 }));
-    const { data } = await api.get(`/messages/${id}`, { params: { limit: PAGE } });
-    if (activeRef.current !== id) return; // user switched chats meanwhile
-    setMessages([...data.messages].reverse());
-    setHasMore(data.messages.length === PAGE);
+    try {
+      const { data } = await api.get(`/messages/${id}`, { params: { limit: PAGE } });
+      if (activeRef.current !== id) return; // user switched chats meanwhile
+      setMessages([...data.messages].reverse());
+      setHasMore(data.messages.length === PAGE);
+      markRead(id);
+    } finally {
+      if (activeRef.current === id) setLoadingMsgs(false);
+    }
   };
 
   const loadOlder = async () => {
@@ -107,7 +156,7 @@ export default function Chat({ session, onLogout }) {
   const activeConvo = convos.find((c) => c._id === activeId);
 
   return (
-    <div className="app">
+    <div className={`app ${activeConvo ? "has-active" : ""}`}>
       <Sidebar
         user={user}
         convos={convos}
@@ -125,6 +174,8 @@ export default function Chat({ session, onLogout }) {
           user={user}
           messages={messages}
           hasMore={hasMore}
+          loading={loadingMsgs}
+          onBack={() => setActiveId(null)}
           online={online}
           typingUserId={typing[activeId]}
           onLoadOlder={loadOlder}
@@ -132,7 +183,13 @@ export default function Chat({ session, onLogout }) {
           onTyping={emitTyping}
         />
       ) : (
-        <div className="empty">Select a chat or search a user to start messaging</div>
+        <div className="empty">
+          <h2>Pick a conversation</h2>
+          <p>Choose a chat from the list, or find someone by name or email to start a new one.</p>
+        </div>
+      )}
+      {!connected && (
+        <div className="banner" role="status">Connection lost. Reconnecting…</div>
       )}
     </div>
   );
