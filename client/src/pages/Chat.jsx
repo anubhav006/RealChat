@@ -3,6 +3,7 @@ import api from "../api.js";
 import useSocket from "../hooks/useSocket.js";
 import Sidebar from "../components/Sidebar.jsx";
 import ChatWindow from "../components/ChatWindow.jsx";
+import NewGroupModal from "../components/NewGroupModal.jsx";
 
 const PAGE = 20;
 
@@ -17,6 +18,7 @@ export default function Chat({ session, onLogout }) {
   const [unread, setUnread] = useState({});
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [connected, setConnected] = useState(true);
+  const [showNewGroup, setShowNewGroup] = useState(false);
 
   const activeRef = useRef(null);
   const convosRef = useRef([]);
@@ -84,6 +86,7 @@ export default function Chat({ session, onLogout }) {
         )
       );
     },
+    onConversationCreated: () => loadConvos(), // added to a new chat or group
     onTyping: ({ conversationId, userId }) => setTyping((t) => ({ ...t, [conversationId]: userId })),
     onStopTyping: ({ conversationId }) => setTyping((t) => ({ ...t, [conversationId]: null })),
     onConnect: () => setConnected(true),
@@ -131,11 +134,25 @@ export default function Chat({ session, onLogout }) {
     setHasMore(data.messages.length === PAGE);
   };
 
-  const sendMessage = (text) => {
+  // throws on failure so the composer can show the error and keep the user's text
+  const sendMessage = async ({ text, file }) => {
+    let attachment;
+    if (file) {
+      const form = new FormData();
+      form.append("file", file);
+      const { data } = await api.post("/upload", form);
+      attachment = data;
+    }
     clearTimeout(typingTimer.current);
     socketRef.current?.emit("stop_typing", { conversationId: activeId });
-    socketRef.current?.emit("send_message", { conversationId: activeId, text }, (res) => {
-      if (res?.error) alert(res.error);
+    await new Promise((resolve, reject) => {
+      socketRef.current
+        .timeout(10000)
+        .emit("send_message", { conversationId: activeId, text, attachment }, (err, res) => {
+          if (err) return reject(new Error("The server did not respond. Check your connection."));
+          if (res?.error) return reject(new Error(res.error));
+          resolve();
+        });
     });
   };
 
@@ -153,6 +170,12 @@ export default function Chat({ session, onLogout }) {
     openConvo(data._id);
   };
 
+  const createGroup = async (name, userIds) => {
+    const { data } = await api.post("/conversations", { isGroup: true, name, userIds });
+    await loadConvos();
+    openConvo(data._id);
+  };
+
   const activeConvo = convos.find((c) => c._id === activeId);
 
   return (
@@ -165,6 +188,7 @@ export default function Chat({ session, onLogout }) {
         online={online}
         onSelect={openConvo}
         onStartChat={startChat}
+        onNewGroup={() => setShowNewGroup(true)}
         onLogout={onLogout}
       />
       {activeConvo ? (
@@ -187,6 +211,9 @@ export default function Chat({ session, onLogout }) {
           <h2>Pick a conversation</h2>
           <p>Choose a chat from the list, or find someone by name or email to start a new one.</p>
         </div>
+      )}
+      {showNewGroup && (
+        <NewGroupModal onClose={() => setShowNewGroup(false)} onCreate={createGroup} />
       )}
       {!connected && (
         <div className="banner" role="status">Connection lost. Reconnecting…</div>

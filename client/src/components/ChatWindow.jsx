@@ -1,7 +1,13 @@
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { convoTitle, dayLabel, formatTime, lastSeenLabel, otherMember, sameDay } from "../utils.js";
 import Avatar from "./Avatar.jsx";
-import { BackIcon, SendIcon } from "./Icons.jsx";
+import GroupInfo from "./GroupInfo.jsx";
+import ImageViewer from "./ImageViewer.jsx";
+import { BackIcon, CloseIcon, ImageIcon, InfoIcon, SendIcon } from "./icons.jsx";
+
+const MAX_IMAGE = 5 * 1024 * 1024; // keep in sync with the server limit
+
+const formatSize = (b) => (b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 
 const Ticks = ({ read }) => (
   <svg className={`ticks ${read ? "read" : ""}`} width="16" height="16" viewBox="0 0 18 18" fill="none"
@@ -20,9 +26,15 @@ export default function ChatWindow({
   onBack, onLoadOlder, onSend, onTyping,
 }) {
   const [text, setText] = useState("");
+  const [picked, setPicked] = useState(null); // { file, preview }
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const [viewer, setViewer] = useState(null);
   const listRef = useRef(null);
   const inputRef = useRef(null);
+  const fileRef = useRef(null);
   const prevLen = useRef(0);
   const restore = useRef(null);
 
@@ -55,6 +67,9 @@ export default function ChatWindow({
     inputRef.current?.focus();
   }, []);
 
+  // free the preview URL when the picked image changes or the chat closes
+  useEffect(() => () => picked && URL.revokeObjectURL(picked.preview), [picked]);
+
   const loadOlder = async () => {
     const el = listRef.current;
     restore.current = { height: el.scrollHeight, firstId: messages[0]?._id };
@@ -67,16 +82,47 @@ export default function ChatWindow({
     }
   };
 
+  const pickFile = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow picking the same file again
+    if (!file) return;
+    if (!/^image\/(jpeg|png|gif|webp)$/.test(file.type)) return setError("Choose a JPG, PNG, GIF or WebP image.");
+    if (file.size > MAX_IMAGE) return setError("That image is too large (max 5 MB).");
+    setError("");
+    setPicked({ file, preview: URL.createObjectURL(file) });
+    inputRef.current?.focus();
+  };
+
   const other = otherMember(convo, user.id);
   const title = convoTitle(convo, user.id);
   const isOnline = !convo.isGroup && online.has(other?._id);
   const typer = convo.members.find((m) => m._id === typingUserId);
+  const memberNames = convo.members.map((m) => (m._id === user.id ? "You" : m.name)).join(", ");
+  const statusText = typer
+    ? `${typer.name} is typing…`
+    : convo.isGroup
+    ? memberNames
+    : isOnline
+    ? "Online"
+    : lastSeenLabel(other?.lastSeen);
 
-  const submit = (e) => {
+  const canSend = !sending && (text.trim() || picked);
+
+  const submit = async (e) => {
     e?.preventDefault();
-    if (!text.trim()) return;
-    onSend(text);
-    setText("");
+    if (!canSend) return;
+    setSending(true);
+    setError("");
+    try {
+      await onSend({ text, file: picked?.file });
+      setText("");
+      setPicked(null);
+    } catch (err) {
+      setError(err.response?.data?.message || err.message || "Could not send. Try again.");
+    } finally {
+      setSending(false);
+      inputRef.current?.focus();
+    }
   };
 
   const onKeyDown = (e) => {
@@ -91,6 +137,7 @@ export default function ChatWindow({
     const first = breaksGroup(prev, m);
     const last = breaksGroup(m, next);
     const read = mine && convo.members.filter((x) => x._id !== user.id).every((x) => m.readBy?.includes(x._id));
+    const img = m.attachment?.url ? m.attachment : null;
 
     if (!prev || !sameDay(prev.createdAt, m.createdAt)) {
       items.push(
@@ -102,7 +149,20 @@ export default function ChatWindow({
         {convo.isGroup && !mine && first && (
           <span className="sender">{convo.members.find((x) => x._id === m.sender)?.name}</span>
         )}
-        <div className="bubble">{m.text}</div>
+        <div className={`bubble ${img ? "has-image" : ""}`}>
+          {img && (
+            <button
+              type="button"
+              className="img-btn"
+              onClick={() => setViewer(img.url)}
+              style={img.width && img.height ? { aspectRatio: `${img.width} / ${img.height}` } : undefined}
+              aria-label="Open photo"
+            >
+              <img src={img.url} alt="Shared photo" loading="lazy" />
+            </button>
+          )}
+          {m.text && <span className={img ? "caption" : ""}>{m.text}</span>}
+        </div>
         {last && (
           <span className="time">
             {formatTime(m.createdAt)}
@@ -122,16 +182,13 @@ export default function ChatWindow({
         <Avatar name={title} online={isOnline} size={40} />
         <div className="head-meta">
           <div className="name">{title}</div>
-          <div className={`status ${typer ? "typing" : ""}`}>
-            {typer
-              ? `${typer.name} is typing…`
-              : convo.isGroup
-              ? `${convo.members.length} members`
-              : isOnline
-              ? "Online"
-              : lastSeenLabel(other?.lastSeen)}
-          </div>
+          <div className={`status ${typer ? "typing" : ""}`}>{statusText}</div>
         </div>
+        {convo.isGroup && (
+          <button className="icon-btn" onClick={() => setShowInfo(true)} aria-label="Group info" title="Group info">
+            <InfoIcon />
+          </button>
+        )}
       </header>
 
       <div className="messages" ref={listRef}>
@@ -165,11 +222,41 @@ export default function ChatWindow({
         )}
       </div>
 
+      {picked && (
+        <div className="attach-preview">
+          <img src={picked.preview} alt="Selected" />
+          <div className="attach-meta">
+            <span className="name">{picked.file.name}</span>
+            <span className="muted-note">{formatSize(picked.file.size)}</span>
+          </div>
+          <button type="button" className="icon-btn" onClick={() => setPicked(null)} aria-label="Remove image">
+            <CloseIcon />
+          </button>
+        </div>
+      )}
+      {error && <p className="composer-error" role="alert">{error}</p>}
+
       <form className="composer" onSubmit={submit}>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/gif,image/webp"
+          onChange={pickFile}
+          hidden
+        />
+        <button
+          type="button"
+          className="icon-btn attach"
+          onClick={() => fileRef.current?.click()}
+          aria-label="Attach an image"
+          title="Attach an image"
+        >
+          <ImageIcon />
+        </button>
         <textarea
           ref={inputRef}
           rows={1}
-          placeholder={`Message ${convo.isGroup ? "the group" : title}`}
+          placeholder={picked ? "Add a caption (optional)" : `Message ${convo.isGroup ? "the group" : title}`}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -178,10 +265,13 @@ export default function ChatWindow({
           onKeyDown={onKeyDown}
           aria-label="Message"
         />
-        <button className="send" disabled={!text.trim()} aria-label="Send message" title="Send (Enter)">
-          <SendIcon />
+        <button className="send" disabled={!canSend} aria-label="Send message" title="Send (Enter)">
+          {sending ? <span className="spin" /> : <SendIcon />}
         </button>
       </form>
+
+      {showInfo && <GroupInfo convo={convo} user={user} online={online} onClose={() => setShowInfo(false)} />}
+      {viewer && <ImageViewer url={viewer} onClose={() => setViewer(null)} />}
     </section>
   );
 }

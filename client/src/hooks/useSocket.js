@@ -10,6 +10,7 @@ const EVENTS = {
   user_offline: "onOffline",
   online_users: "onOnlineUsers",
   messages_read: "onMessagesRead",
+  conversation_created: "onConversationCreated",
   connect: "onConnect",
   disconnect: "onDisconnect",
   connect_error: "onDisconnect",

@@ -9,6 +9,7 @@ import jwt from "jsonwebtoken";
 import authRoutes from "./src/routes/auth.js";
 import messageRoutes from "./src/routes/message.js";
 import conversationRoutes from "./src/routes/conversation.js";
+import uploadRoutes from "./src/routes/upload.js";
 import Message from "./src/models/Message.js";
 import Conversation from "./src/models/Conversation.js";
 import User from "./src/models/User.js";
@@ -21,9 +22,11 @@ app.use(express.json());
 app.use("/api/auth", authRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/conversations", conversationRoutes);
+app.use("/api/upload", uploadRoutes);
 
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: process.env.CLIENT_URL } });
+app.set("io", io); // controllers use this to push live events
 
 // Authenticate every socket connection
 io.use((socket, next) => {
@@ -34,6 +37,19 @@ io.use((socket, next) => {
     next(new Error("Unauthorized"));
   }
 });
+
+// Only accept attachments that really live in OUR Cloudinary account
+const validAttachment = (a) => {
+  if (!a || typeof a.url !== "string") return null;
+  const prefix = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`;
+  if (!a.url.startsWith(prefix)) return null;
+  return {
+    url: a.url,
+    kind: "image",
+    width: Number.isFinite(a.width) ? a.width : undefined,
+    height: Number.isFinite(a.height) ? a.height : undefined,
+  };
+};
 
 const onlineUsers = new Map(); // userId -> Set of socket ids (move to Redis later)
 
@@ -50,9 +66,12 @@ io.on("connection", (socket) => {
   socket.emit("online_users", [...onlineUsers.keys()]);
   if (wasOffline) socket.broadcast.emit("user_online", userId);
 
-  socket.on("send_message", async ({ conversationId, text } = {}, ack) => {
+  socket.on("send_message", async ({ conversationId, text, attachment } = {}, ack) => {
     try {
-      if (!text?.trim()) return ack?.({ error: "Empty message" });
+      const body = typeof text === "string" ? text.trim() : "";
+      const file = validAttachment(attachment);
+      if (!body && !file) return ack?.({ error: "Empty message" });
+      if (body.length > 4000) return ack?.({ error: "Message is too long" });
 
       // verify membership, never trust the client
       const convo = await Conversation.findOne({ _id: conversationId, members: userId }).select("members");
@@ -61,7 +80,8 @@ io.on("connection", (socket) => {
       const message = await Message.create({
         conversationId,
         sender: userId,
-        text: text.trim(),
+        text: body,
+        attachment: file || undefined,
         readBy: [userId],
       });
       await Conversation.findByIdAndUpdate(conversationId, { lastMessage: message._id });

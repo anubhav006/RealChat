@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import api from "../api.js";
 import { convoTitle, formatListTime, otherMember } from "../utils.js";
 import Avatar from "./Avatar.jsx";
-import { CloseIcon, LogoutIcon, SearchIcon } from "./Icons.jsx";
+import { CloseIcon, GroupIcon, LogoutIcon, SearchIcon } from "./icons.jsx";
 
-export default function Sidebar({ user, convos, activeId, unread, online, onSelect, onStartChat, onLogout }) {
+export default function Sidebar({
+  user, convos, activeId, unread, online, onSelect, onStartChat, onNewGroup, onLogout,
+}) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -33,10 +35,24 @@ export default function Sidebar({ user, convos, activeId, unread, online, onSele
     onStartChat(id);
   };
 
+  const previewText = (c) => {
+    const last = c.lastMessage;
+    if (!last) return "No messages yet";
+    let who = "";
+    if (last.sender === user.id) who = "You: ";
+    else if (c.isGroup) who = `${c.members.find((m) => m._id === last.sender)?.name?.split(" ")[0] || "Someone"}: `;
+    return `${who}${last.text || (last.attachment?.url ? "Photo" : "")}`;
+  };
+
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
-        <h1>Messages</h1>
+        <div className="sidebar-title">
+          <h1>Messages</h1>
+          <button className="icon-btn" onClick={onNewGroup} aria-label="New group" title="New group">
+            <GroupIcon />
+          </button>
+        </div>
         <label className="search">
           <SearchIcon width={18} height={18} />
           <input
@@ -92,9 +108,7 @@ export default function Sidebar({ user, convos, activeId, unread, online, onSele
                     <span className="stamp">{formatListTime(last?.createdAt)}</span>
                   </div>
                   <div className="row">
-                    <span className={`preview ${count ? "strong" : ""}`}>
-                      {last ? `${last.sender === user.id ? "You: " : ""}${last.text}` : "No messages yet"}
-                    </span>
+                    <span className={`preview ${count ? "strong" : ""}`}>{previewText(c)}</span>
                     {count > 0 && <span className="badge">{count > 99 ? "99+" : count}</span>}
                   </div>
                 </div>

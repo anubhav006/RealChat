@@ -1,9 +1,12 @@
+import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import User from "../models/User.js";
 import Message from "../models/Message.js";
 
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export const searchUsers = async (req, res) => {
-  const q = req.query.search || "";
+  const q = escapeRegex(String(req.query.search || ""));
   const users = await User.find({
     _id: { $ne: req.userId },
     $or: [{ name: new RegExp(q, "i") }, { email: new RegExp(q, "i") }],
@@ -13,14 +16,31 @@ export const searchUsers = async (req, res) => {
   res.json(users);
 };
 
-// Create a DM (returns existing one if present) or a group
+// Create a DM (returns the existing one if present) or a group
 export const createConversation = async (req, res) => {
-  const { userIds = [], isGroup = false, name } = req.body;
-  const members = [...new Set([req.userId, ...userIds])];
+  const { userIds = [], isGroup = false } = req.body;
+  const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+
+  if (!Array.isArray(userIds) || !userIds.every((id) => mongoose.isValidObjectId(id))) {
+    return res.status(400).json({ message: "Invalid user ids" });
+  }
+
+  const members = [...new Set([req.userId, ...userIds.map(String)])];
   if (members.length < 2) return res.status(400).json({ message: "Add at least one other user" });
 
+  if (isGroup) {
+    if (!name) return res.status(400).json({ message: "Group name is required" });
+    if (members.length < 3) {
+      return res.status(400).json({ message: "A group needs you and at least 2 other people" });
+    }
+  } else if (members.length !== 2) {
+    return res.status(400).json({ message: "A direct chat needs exactly one other user" });
+  }
+
+  const found = await User.countDocuments({ _id: { $in: members } });
+  if (found !== members.length) return res.status(400).json({ message: "Some users do not exist" });
+
   if (!isGroup) {
-    if (members.length !== 2) return res.status(400).json({ message: "DM needs exactly one other user" });
     const existing = await Conversation.findOne({
       isGroup: false,
       members: { $all: members, $size: 2 },
@@ -34,6 +54,13 @@ export const createConversation = async (req, res) => {
     members,
     admin: isGroup ? req.userId : undefined,
   });
+
+  // tell everyone else right away so the chat appears in their sidebar
+  const io = req.app.get("io");
+  members
+    .filter((m) => m !== req.userId)
+    .forEach((m) => io?.to(`user:${m}`).emit("conversation_created", { _id: convo._id }));
+
   res.status(201).json(convo);
 };
 
