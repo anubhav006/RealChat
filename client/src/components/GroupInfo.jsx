@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import Avatar from "./Avatar.jsx";
-import { CloseIcon } from "./icons.jsx";
+import { CloseIcon } from "./Icons.jsx";
 
 export default function GroupInfo({ convo, user, online, onClose }) {
   useEffect(() => {

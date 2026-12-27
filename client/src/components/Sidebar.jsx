@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "../api.js";
 import { convoTitle, formatListTime, otherMember } from "../utils.js";
 import Avatar from "./Avatar.jsx";
-import { CloseIcon, GroupIcon, LogoutIcon, SearchIcon } from "./icons.jsx";
+import { CloseIcon, GroupIcon, LogoutIcon, SearchIcon } from "./Icons.jsx";
 
 export default function Sidebar({
   user, convos, activeId, unread, online, onSelect, onStartChat, onNewGroup, onLogout,

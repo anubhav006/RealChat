@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import api from "../api.js";
 import Avatar from "./Avatar.jsx";
-import { CheckIcon, CloseIcon } from "./icons.jsx";
+import { CheckIcon, CloseIcon } from "./Icons.jsx";
 
 export default function NewGroupModal({ onClose, onCreate }) {
   const [name, setName] = useState("");

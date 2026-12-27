@@ -5,7 +5,7 @@ import ConfirmDialog from "./ConfirmDialog.jsx";
 import EmojiPicker from "./EmojiPicker.jsx";
 import GroupInfo from "./GroupInfo.jsx";
 import ImageViewer from "./ImageViewer.jsx";
-import { BackIcon, CloseIcon, ImageIcon, InfoIcon, ReplyIcon, SendIcon, SmileIcon, TrashIcon } from "./icons.jsx";
+import { BackIcon, CloseIcon, ImageIcon, InfoIcon, ReplyIcon, SendIcon, SmileIcon, TrashIcon } from "./Icons.jsx";
 
 const MAX_IMAGE = 5 * 1024 * 1024; // keep in sync with the server limit
 const DELETE_WINDOW_MS = 48 * 60 * 60 * 1000; // keep in sync with the server

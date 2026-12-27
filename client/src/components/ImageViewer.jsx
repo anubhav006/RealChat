@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { CloseIcon } from "./icons.jsx";
+import { CloseIcon } from "./Icons.jsx";
 
 export default function ImageViewer({ url, onClose }) {
   useEffect(() => {
