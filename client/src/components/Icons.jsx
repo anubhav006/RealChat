@@ -54,3 +54,23 @@ export const ImageIcon = (p) => (
     <path d="m21 15-5-5L5 21" />
   </svg>
 );
+export const ReplyIcon = (p) => (
+  <svg {...base} {...p}><path d="M9 17l-5-5 5-5" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></svg>
+);
+export const TrashIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M3 6h18" />
+    <path d="M19 6l-1 14H6L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M9 6V4h6v2" />
+  </svg>
+);
+export const SmileIcon = (p) => (
+  <svg {...base} {...p}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+    <path d="M9 9h.01" />
+    <path d="M15 9h.01" />
+  </svg>
+);

@@ -38,6 +38,7 @@ export default function Sidebar({
   const previewText = (c) => {
     const last = c.lastMessage;
     if (!last) return "No messages yet";
+    if (last.deleted) return last.sender === user.id ? "You deleted this message" : "This message was deleted";
     let who = "";
     if (last.sender === user.id) who = "You: ";
     else if (c.isGroup) who = `${c.members.find((m) => m._id === last.sender)?.name?.split(" ")[0] || "Someone"}: `;

@@ -86,6 +86,21 @@ export default function Chat({ session, onLogout }) {
         )
       );
     },
+    onMessageDeleted: ({ messageId }) => {
+      const wipe = (m) => ({ ...m, text: "", attachment: undefined, deleted: true });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m._id === messageId
+            ? wipe(m)
+            : m.replyTo?._id === messageId
+            ? { ...m, replyTo: wipe(m.replyTo) }
+            : m
+        )
+      );
+      setConvos((prev) =>
+        prev.map((c) => (c.lastMessage?._id === messageId ? { ...c, lastMessage: wipe(c.lastMessage) } : c))
+      );
+    },
     onConversationCreated: () => loadConvos(), // added to a new chat or group
     onTyping: ({ conversationId, userId }) => setTyping((t) => ({ ...t, [conversationId]: userId })),
     onStopTyping: ({ conversationId }) => setTyping((t) => ({ ...t, [conversationId]: null })),
@@ -135,7 +150,7 @@ export default function Chat({ session, onLogout }) {
   };
 
   // throws on failure so the composer can show the error and keep the user's text
-  const sendMessage = async ({ text, file }) => {
+  const sendMessage = async ({ text, file, replyTo }) => {
     let attachment;
     if (file) {
       const form = new FormData();
@@ -148,13 +163,23 @@ export default function Chat({ session, onLogout }) {
     await new Promise((resolve, reject) => {
       socketRef.current
         .timeout(10000)
-        .emit("send_message", { conversationId: activeId, text, attachment }, (err, res) => {
+        .emit("send_message", { conversationId: activeId, text, attachment, replyTo }, (err, res) => {
           if (err) return reject(new Error("The server did not respond. Check your connection."));
           if (res?.error) return reject(new Error(res.error));
           resolve();
         });
     });
   };
+
+  // delete for everyone (only your own recent messages, the server enforces it)
+  const deleteMessage = (messageId) =>
+    new Promise((resolve, reject) => {
+      socketRef.current.timeout(10000).emit("delete_message", { messageId }, (err, res) => {
+        if (err) return reject(new Error("The server did not respond. Check your connection."));
+        if (res?.error) return reject(new Error(res.error));
+        resolve();
+      });
+    });
 
   const emitTyping = () => {
     socketRef.current?.emit("typing", { conversationId: activeId });
@@ -204,6 +229,7 @@ export default function Chat({ session, onLogout }) {
           typingUserId={typing[activeId]}
           onLoadOlder={loadOlder}
           onSend={sendMessage}
+          onDelete={deleteMessage}
           onTyping={emitTyping}
         />
       ) : (

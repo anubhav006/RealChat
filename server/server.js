@@ -51,6 +51,8 @@ const validAttachment = (a) => {
   };
 };
 
+const DELETE_WINDOW_MS = 48 * 60 * 60 * 1000; // "delete for everyone" allowed for 48 hours
+
 const onlineUsers = new Map(); // userId -> Set of socket ids (move to Redis later)
 
 // Each user has a personal room "user:<id>". We emit to members' personal rooms,
@@ -66,7 +68,7 @@ io.on("connection", (socket) => {
   socket.emit("online_users", [...onlineUsers.keys()]);
   if (wasOffline) socket.broadcast.emit("user_online", userId);
 
-  socket.on("send_message", async ({ conversationId, text, attachment } = {}, ack) => {
+  socket.on("send_message", async ({ conversationId, text, attachment, replyTo } = {}, ack) => {
     try {
       const body = typeof text === "string" ? text.trim() : "";
       const file = validAttachment(attachment);
@@ -77,13 +79,22 @@ io.on("connection", (socket) => {
       const convo = await Conversation.findOne({ _id: conversationId, members: userId }).select("members");
       if (!convo) return ack?.({ error: "Not a member" });
 
+      // a reply must point at a message from the SAME conversation
+      let replyId;
+      if (replyTo && mongoose.isValidObjectId(replyTo)) {
+        const quoted = await Message.findOne({ _id: replyTo, conversationId }).select("_id");
+        if (quoted) replyId = quoted._id;
+      }
+
       const message = await Message.create({
         conversationId,
         sender: userId,
         text: body,
         attachment: file || undefined,
+        replyTo: replyId,
         readBy: [userId],
       });
+      await message.populate("replyTo", "sender text attachment deleted");
       await Conversation.findByIdAndUpdate(conversationId, { lastMessage: message._id });
 
       convo.members.forEach((m) => io.to(`user:${m}`).emit("new_message", message));
@@ -91,6 +102,37 @@ io.on("connection", (socket) => {
     } catch (err) {
       console.error(err);
       ack?.({ error: "Failed to send" });
+    }
+  });
+
+  // delete for everyone: only the sender, only recent messages
+  socket.on("delete_message", async ({ messageId } = {}, ack) => {
+    try {
+      if (!mongoose.isValidObjectId(messageId)) return ack?.({ error: "Invalid message" });
+
+      const message = await Message.findOneAndUpdate(
+        {
+          _id: messageId,
+          sender: userId,
+          deleted: { $ne: true },
+          createdAt: { $gte: new Date(Date.now() - DELETE_WINDOW_MS) },
+        },
+        { $set: { deleted: true, text: "" }, $unset: { attachment: 1 } },
+        { new: true }
+      );
+      if (!message) return ack?.({ error: "You can only delete your own messages from the last 48 hours" });
+
+      const convo = await Conversation.findById(message.conversationId).select("members").lean();
+      convo?.members.forEach((m) =>
+        io.to(`user:${m}`).emit("message_deleted", {
+          conversationId: String(message.conversationId),
+          messageId: String(message._id),
+        })
+      );
+      ack?.({ ok: true });
+    } catch (err) {
+      console.error(err);
+      ack?.({ error: "Failed to delete" });
     }
   });
 

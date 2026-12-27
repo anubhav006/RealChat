@@ -1,11 +1,14 @@
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { convoTitle, dayLabel, formatTime, lastSeenLabel, otherMember, sameDay } from "../utils.js";
 import Avatar from "./Avatar.jsx";
+import ConfirmDialog from "./ConfirmDialog.jsx";
+import EmojiPicker from "./EmojiPicker.jsx";
 import GroupInfo from "./GroupInfo.jsx";
 import ImageViewer from "./ImageViewer.jsx";
-import { BackIcon, CloseIcon, ImageIcon, InfoIcon, SendIcon } from "./icons.jsx";
+import { BackIcon, CloseIcon, ImageIcon, InfoIcon, ReplyIcon, SendIcon, SmileIcon, TrashIcon } from "./icons.jsx";
 
 const MAX_IMAGE = 5 * 1024 * 1024; // keep in sync with the server limit
+const DELETE_WINDOW_MS = 48 * 60 * 60 * 1000; // keep in sync with the server
 
 const formatSize = (b) => (b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 
@@ -23,10 +26,13 @@ const breaksGroup = (a, b) =>
 
 export default function ChatWindow({
   convo, user, messages, hasMore, loading, online, typingUserId,
-  onBack, onLoadOlder, onSend, onTyping,
+  onBack, onLoadOlder, onSend, onDelete, onTyping,
 }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(null); // { file, preview }
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [confirmId, setConfirmId] = useState(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -93,6 +99,45 @@ export default function ChatWindow({
     inputRef.current?.focus();
   };
 
+  const insertEmoji = (emoji) => {
+    const el = inputRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    setText(text.slice(0, start) + emoji + text.slice(end));
+    requestAnimationFrame(() => {
+      el?.focus();
+      const pos = start + emoji.length;
+      el?.setSelectionRange(pos, pos);
+    });
+  };
+
+  const nameOf = (id) =>
+    id === user.id ? "You" : convo.members.find((x) => x._id === id)?.name || "Someone";
+  const snippet = (m) => (m.deleted ? "This message was deleted" : m.text || (m.attachment?.url ? "Photo" : ""));
+
+  const startReply = (m) => {
+    setReplyingTo(m);
+    inputRef.current?.focus();
+  };
+
+  const jumpTo = (id) => {
+    const el = listRef.current?.querySelector(`[data-id="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1300);
+  };
+
+  const doDelete = async () => {
+    const id = confirmId;
+    setConfirmId(null);
+    try {
+      await onDelete(id);
+    } catch (err) {
+      setError(err.message || "Could not delete the message.");
+    }
+  };
+
   const other = otherMember(convo, user.id);
   const title = convoTitle(convo, user.id);
   const isOnline = !convo.isGroup && online.has(other?._id);
@@ -114,9 +159,10 @@ export default function ChatWindow({
     setSending(true);
     setError("");
     try {
-      await onSend({ text, file: picked?.file });
+      await onSend({ text, file: picked?.file, replyTo: replyingTo?._id });
       setText("");
       setPicked(null);
+      setReplyingTo(null);
     } catch (err) {
       setError(err.response?.data?.message || err.message || "Could not send. Try again.");
     } finally {
@@ -127,6 +173,10 @@ export default function ChatWindow({
 
   const onKeyDown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) submit(e);
+    if (e.key === "Escape") {
+      setReplyingTo(null);
+      setShowEmoji(false);
+    }
   };
 
   const items = [];
@@ -136,37 +186,79 @@ export default function ChatWindow({
     const mine = m.sender === user.id;
     const first = breaksGroup(prev, m);
     const last = breaksGroup(m, next);
+    const deleted = !!m.deleted;
     const read = mine && convo.members.filter((x) => x._id !== user.id).every((x) => m.readBy?.includes(x._id));
-    const img = m.attachment?.url ? m.attachment : null;
+    const img = !deleted && m.attachment?.url ? m.attachment : null;
+    const canDelete = mine && !deleted && Date.now() - new Date(m.createdAt) < DELETE_WINDOW_MS;
 
     if (!prev || !sameDay(prev.createdAt, m.createdAt)) {
       items.push(
         <div key={`day-${m._id}`} className="day"><span>{dayLabel(m.createdAt)}</span></div>
       );
     }
-    items.push(
-      <div key={m._id} className={`msg ${mine ? "mine" : "theirs"} ${first ? "first" : ""} ${last ? "last" : ""}`}>
-        {convo.isGroup && !mine && first && (
-          <span className="sender">{convo.members.find((x) => x._id === m.sender)?.name}</span>
+
+    const actions = !deleted && (
+      <div className="msg-actions">
+        <button type="button" className="icon-btn" onClick={() => startReply(m)} aria-label="Reply" title="Reply">
+          <ReplyIcon width={16} height={16} />
+        </button>
+        {canDelete && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setConfirmId(m._id)}
+            aria-label="Delete for everyone"
+            title="Delete for everyone"
+          >
+            <TrashIcon width={16} height={16} />
+          </button>
         )}
-        <div className={`bubble ${img ? "has-image" : ""}`}>
-          {img && (
-            <button
-              type="button"
-              className="img-btn"
-              onClick={() => setViewer(img.url)}
-              style={img.width && img.height ? { aspectRatio: `${img.width} / ${img.height}` } : undefined}
-              aria-label="Open photo"
-            >
-              <img src={img.url} alt="Shared photo" loading="lazy" />
-            </button>
-          )}
-          {m.text && <span className={img ? "caption" : ""}>{m.text}</span>}
+      </div>
+    );
+
+    items.push(
+      <div
+        key={m._id}
+        data-id={m._id}
+        className={`msg ${mine ? "mine" : "theirs"} ${first ? "first" : ""} ${last ? "last" : ""}`}
+      >
+        {convo.isGroup && !mine && first && (
+          <span className="sender">{nameOf(m.sender)}</span>
+        )}
+        <div className="bubble-row">
+          {mine && actions}
+          <div className={`bubble ${img ? "has-image" : ""} ${deleted ? "deleted" : ""}`}>
+            {deleted ? (
+              mine ? "You deleted this message" : "This message was deleted"
+            ) : (
+              <>
+                {m.replyTo && (
+                  <button type="button" className="quote" onClick={() => jumpTo(m.replyTo._id)}>
+                    <span className="quote-name">{nameOf(m.replyTo.sender)}</span>
+                    <span className="quote-text">{snippet(m.replyTo)}</span>
+                  </button>
+                )}
+                {img && (
+                  <button
+                    type="button"
+                    className="img-btn"
+                    onClick={() => setViewer(img.url)}
+                    style={img.width && img.height ? { aspectRatio: `${img.width} / ${img.height}` } : undefined}
+                    aria-label="Open photo"
+                  >
+                    <img src={img.url} alt="Shared photo" loading="lazy" />
+                  </button>
+                )}
+                {m.text && <span className={img ? "caption" : ""}>{m.text}</span>}
+              </>
+            )}
+          </div>
+          {!mine && actions}
         </div>
         {last && (
           <span className="time">
             {formatTime(m.createdAt)}
-            {mine && <Ticks read={read} />}
+            {mine && !deleted && <Ticks read={read} />}
           </span>
         )}
       </div>
@@ -222,6 +314,18 @@ export default function ChatWindow({
         )}
       </div>
 
+      {replyingTo && (
+        <div className="reply-bar">
+          <div className="reply-meta">
+            <span className="quote-name">Replying to {nameOf(replyingTo.sender)}</span>
+            <span className="quote-text">{snippet(replyingTo)}</span>
+          </div>
+          <button type="button" className="icon-btn" onClick={() => setReplyingTo(null)} aria-label="Cancel reply">
+            <CloseIcon />
+          </button>
+        </div>
+      )}
+
       {picked && (
         <div className="attach-preview">
           <img src={picked.preview} alt="Selected" />
@@ -237,6 +341,7 @@ export default function ChatWindow({
       {error && <p className="composer-error" role="alert">{error}</p>}
 
       <form className="composer" onSubmit={submit}>
+        {showEmoji && <EmojiPicker onPick={insertEmoji} onClose={() => setShowEmoji(false)} />}
         <input
           ref={fileRef}
           type="file"
@@ -244,6 +349,16 @@ export default function ChatWindow({
           onChange={pickFile}
           hidden
         />
+        <button
+          type="button"
+          className="icon-btn attach emoji-toggle"
+          onClick={() => setShowEmoji((v) => !v)}
+          aria-label="Emoji"
+          title="Emoji"
+          aria-expanded={showEmoji}
+        >
+          <SmileIcon />
+        </button>
         <button
           type="button"
           className="icon-btn attach"
@@ -272,6 +387,16 @@ export default function ChatWindow({
 
       {showInfo && <GroupInfo convo={convo} user={user} online={online} onClose={() => setShowInfo(false)} />}
       {viewer && <ImageViewer url={viewer} onClose={() => setViewer(null)} />}
+      {confirmId && (
+        <ConfirmDialog
+          title="Delete message?"
+          message="This removes it for everyone in the chat. You can't undo this."
+          confirmLabel="Delete"
+          danger
+          onConfirm={doDelete}
+          onCancel={() => setConfirmId(null)}
+        />
+      )}
     </section>
   );
 }

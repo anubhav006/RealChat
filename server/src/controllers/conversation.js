@@ -79,6 +79,7 @@ export const getMyConversations = async (req, res) => {
         conversationId: c._id,
         sender: { $ne: req.userId },
         readBy: { $ne: req.userId },
+        deleted: { $ne: true },
       }),
     }))
   );
