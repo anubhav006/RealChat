@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api.js";
 import useSocket from "../hooks/useSocket.js";
+import useCall from "../hooks/useCall.js";
+import { otherMember } from "../utils.js";
 import Sidebar from "../components/Sidebar.jsx";
 import ChatWindow from "../components/ChatWindow.jsx";
 import NewGroupModal from "../components/NewGroupModal.jsx";
+import IncomingCall from "../components/IncomingCall.jsx";
+import CallScreen from "../components/CallScreen.jsx";
 
 const PAGE = 20;
 
@@ -50,7 +54,11 @@ export default function Chat({ session, onLogout }) {
     return () => window.removeEventListener("focus", onFocus);
   }, []);
 
+  // useCall must come before useSocket: it needs the socket only when events fire (via the getter)
+  const callApi = useCall({ getSocket: () => socketRef.current });
+
   const socketRef = useSocket(token, {
+    ...callApi.handlers,
     onNewMessage: (msg) => {
       const fromOther = msg.sender !== user.id;
       if (msg.conversationId === activeRef.current) {
@@ -105,7 +113,10 @@ export default function Chat({ session, onLogout }) {
     onTyping: ({ conversationId, userId }) => setTyping((t) => ({ ...t, [conversationId]: userId })),
     onStopTyping: ({ conversationId }) => setTyping((t) => ({ ...t, [conversationId]: null })),
     onConnect: () => setConnected(true),
-    onDisconnect: () => setConnected(false),
+    onDisconnect: () => {
+      setConnected(false);
+      callApi.onSocketLost();
+    },
     onOnlineUsers: (ids) => setOnline(new Set(ids)),
     onOnline: (id) => setOnline((s) => new Set(s).add(id)),
     onOffline: ({ userId, lastSeen }) => {
@@ -203,6 +214,11 @@ export default function Chat({ session, onLogout }) {
 
   const activeConvo = convos.find((c) => c._id === activeId);
 
+  const startCall = (kind) => {
+    const peer = otherMember(activeConvo, user.id);
+    callApi.startCall(activeConvo._id, { _id: peer._id, name: peer.name }, kind);
+  };
+
   return (
     <div className={`app ${activeConvo ? "has-active" : ""}`}>
       <Sidebar
@@ -230,6 +246,8 @@ export default function Chat({ session, onLogout }) {
           onLoadOlder={loadOlder}
           onSend={sendMessage}
           onDelete={deleteMessage}
+          onCall={startCall}
+          callBusy={!!callApi.call}
           onTyping={emitTyping}
         />
       ) : (
@@ -240,6 +258,21 @@ export default function Chat({ session, onLogout }) {
       )}
       {showNewGroup && (
         <NewGroupModal onClose={() => setShowNewGroup(false)} onCreate={createGroup} />
+      )}
+      {callApi.call?.direction === "in" && callApi.call.status === "ringing" ? (
+        <IncomingCall call={callApi.call} onAccept={callApi.accept} onDecline={callApi.decline} />
+      ) : callApi.call ? (
+        <CallScreen
+          call={callApi.call}
+          localStream={callApi.localStream}
+          remoteStream={callApi.remoteStream}
+          onHangup={callApi.hangup}
+          onToggleMute={callApi.toggleMute}
+          onToggleCamera={callApi.toggleCamera}
+        />
+      ) : null}
+      {callApi.notice && (
+        <div className="banner notice" role="status">{callApi.notice}</div>
       )}
       {!connected && (
         <div className="banner" role="status">Connection lost. Reconnecting…</div>

@@ -10,6 +10,7 @@ import authRoutes from "./src/routes/auth.js";
 import messageRoutes from "./src/routes/message.js";
 import conversationRoutes from "./src/routes/conversation.js";
 import uploadRoutes from "./src/routes/upload.js";
+import callRoutes from "./src/routes/calls.js";
 import Message from "./src/models/Message.js";
 import Conversation from "./src/models/Conversation.js";
 import User from "./src/models/User.js";
@@ -23,6 +24,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/conversations", conversationRoutes);
 app.use("/api/upload", uploadRoutes);
+app.use("/api/calls", callRoutes);
 
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: process.env.CLIENT_URL } });
@@ -54,6 +56,53 @@ const validAttachment = (a) => {
 const DELETE_WINDOW_MS = 48 * 60 * 60 * 1000; // "delete for everyone" allowed for 48 hours
 
 const onlineUsers = new Map(); // userId -> Set of socket ids (move to Redis later)
+
+// ---------- calls (1-to-1). The server only relays WebRTC setup messages; audio/video is peer-to-peer ----------
+const RING_TIMEOUT_MS = Number(process.env.CALL_RING_TIMEOUT_MS) || 45000;
+const calls = new Map(); // callId -> call
+const userCalls = new Map(); // userId -> callId (a user can be in one call at a time)
+
+const removeCall = (call) => {
+  clearTimeout(call.timer);
+  calls.delete(call.callId);
+  if (userCalls.get(call.callerId) === call.callId) userCalls.delete(call.callerId);
+  if (userCalls.get(call.calleeId) === call.callId) userCalls.delete(call.calleeId);
+};
+
+// end a call and tell the other side(s); `byUserId` is the person who ended it (not notified)
+const endCall = (callId, reason = "ended", byUserId = null) => {
+  const call = calls.get(callId);
+  if (!call) return;
+  removeCall(call);
+  const tell = (uid, socketId) => {
+    if (uid === byUserId) return;
+    // if the callee never answered, every one of their tabs is still ringing
+    io.to(socketId || `user:${uid}`).emit("call:ended", { callId, reason });
+  };
+  tell(call.callerId, call.callerSocketId);
+  tell(call.calleeId, call.calleeSocketId);
+};
+
+// accept only well-formed WebRTC messages of a sane size, and forward a clean copy
+const cleanSignal = (d) => {
+  if (!d || typeof d !== "object") return null;
+  const desc = d.description;
+  if (desc && ["offer", "answer"].includes(desc.type) && typeof desc.sdp === "string" && desc.sdp.length < 20000) {
+    return { description: { type: desc.type, sdp: desc.sdp } };
+  }
+  const c = d.candidate;
+  if (c && typeof c.candidate === "string" && c.candidate.length < 2000) {
+    return {
+      candidate: {
+        candidate: c.candidate,
+        sdpMid: typeof c.sdpMid === "string" ? c.sdpMid : null,
+        sdpMLineIndex: Number.isInteger(c.sdpMLineIndex) ? c.sdpMLineIndex : null,
+        usernameFragment: typeof c.usernameFragment === "string" ? c.usernameFragment : undefined,
+      },
+    };
+  }
+  return null;
+};
 
 // Each user has a personal room "user:<id>". We emit to members' personal rooms,
 // so brand-new conversations work instantly without joining rooms manually.
@@ -136,6 +185,90 @@ io.on("connection", (socket) => {
     }
   });
 
+  // ----- call signaling -----
+  socket.on("call:invite", async ({ callId, conversationId, kind } = {}, ack) => {
+    try {
+      if (typeof callId !== "string" || callId.length > 64 || !["audio", "video"].includes(kind)) {
+        return ack?.({ error: "Invalid call request" });
+      }
+      // only direct chats, and only between the two members
+      const convo = await Conversation.findOne({ _id: conversationId, members: userId, isGroup: false })
+        .select("members")
+        .lean();
+      if (!convo) return ack?.({ error: "You can only call people in a direct chat" });
+      const calleeId = convo.members.map(String).find((m) => m !== userId);
+      if (!calleeId) return ack?.({ error: "Could not find who to call" });
+      const caller = await User.findById(userId).select("name").lean();
+
+      // checked after the awaits above so two simultaneous invites can't both succeed
+      if (calls.has(callId)) return ack?.({ error: "Invalid call request" });
+      if (userCalls.has(userId)) return ack?.({ error: "You are already in a call" });
+      if (!onlineUsers.has(calleeId)) return ack?.({ error: "They are offline right now" });
+      if (userCalls.has(calleeId)) return ack?.({ error: "They are on another call" });
+
+      const call = {
+        callId,
+        conversationId: String(conversationId),
+        callerId: userId,
+        calleeId,
+        kind,
+        callerSocketId: socket.id,
+        calleeSocketId: null,
+        status: "ringing",
+        timer: setTimeout(() => endCall(callId, "timeout"), RING_TIMEOUT_MS),
+      };
+      calls.set(callId, call);
+      userCalls.set(userId, callId);
+      userCalls.set(calleeId, callId);
+
+      io.to(`user:${calleeId}`).emit("call:incoming", {
+        callId,
+        conversationId: call.conversationId,
+        kind,
+        from: { _id: userId, name: caller?.name || "Someone" },
+      });
+      ack?.({ ok: true });
+    } catch (err) {
+      console.error(err);
+      ack?.({ error: "Could not start the call" });
+    }
+  });
+
+  socket.on("call:accept", ({ callId } = {}) => {
+    const call = calls.get(callId);
+    if (!call || call.calleeId !== userId || call.status !== "ringing") return;
+    clearTimeout(call.timer);
+    call.status = "active";
+    call.calleeSocketId = socket.id;
+    socket.to(`user:${userId}`).emit("call:handled", { callId }); // other tabs stop ringing
+    io.to(call.callerSocketId).emit("call:accepted", { callId });
+  });
+
+  socket.on("call:reject", ({ callId, reason } = {}) => {
+    const call = calls.get(callId);
+    if (!call || call.calleeId !== userId || call.status !== "ringing") return;
+    removeCall(call);
+    socket.to(`user:${userId}`).emit("call:handled", { callId });
+    io.to(call.callerSocketId).emit("call:rejected", { callId, reason: reason === "busy" ? "busy" : "declined" });
+  });
+
+  socket.on("call:signal", ({ callId, data } = {}) => {
+    const call = calls.get(callId);
+    if (!call || call.status !== "active") return;
+    let target;
+    if (socket.id === call.callerSocketId) target = call.calleeSocketId;
+    else if (socket.id === call.calleeSocketId) target = call.callerSocketId;
+    else return; // not one of the two connected sockets of this call
+    const clean = cleanSignal(data);
+    if (clean && target) io.to(target).emit("call:signal", { callId, data: clean });
+  });
+
+  socket.on("call:end", ({ callId } = {}) => {
+    const call = calls.get(callId);
+    if (!call || (call.callerId !== userId && call.calleeId !== userId)) return;
+    endCall(callId, "ended", userId);
+  });
+
   socket.on("mark_read", async ({ conversationId } = {}) => {
     try {
       const convo = await Conversation.findOne({ _id: conversationId, members: userId })
@@ -171,6 +304,12 @@ io.on("connection", (socket) => {
   socket.on("stop_typing", relayTyping("user_stop_typing"));
 
   socket.on("disconnect", () => {
+    // hang up any call this socket was part of
+    for (const call of [...calls.values()]) {
+      if (call.callerSocketId === socket.id || call.calleeSocketId === socket.id) {
+        endCall(call.callId, "disconnected", userId);
+      }
+    }
     const sockets = onlineUsers.get(userId);
     sockets?.delete(socket.id);
     if (sockets && sockets.size === 0) {

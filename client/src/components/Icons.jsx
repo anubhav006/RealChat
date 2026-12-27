@@ -74,3 +74,45 @@ export const SmileIcon = (p) => (
     <path d="M15 9h.01" />
   </svg>
 );
+export const PhoneIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" />
+  </svg>
+);
+export const PhoneOffIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M10.7 13.3a16 16 0 0 1-2.6-3.4l1.3-1.3a2 2 0 0 0 .5-2.1c-.3-.9-.6-1.8-.7-2.8A2 2 0 0 0 7.2 2H4.1a2 2 0 0 0-2 2.2 19.8 19.8 0 0 0 3.1 8.6" />
+    <path d="M17 17a19.5 19.5 0 0 1-2.1-1.4" />
+    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-5.7-1.6" />
+    <path d="M2 2l20 20" />
+  </svg>
+);
+export const VideoIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="m22 8-6 4 6 4V8z" />
+    <rect x="2" y="6" width="14" height="12" rx="2" />
+  </svg>
+);
+export const VideoOffIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M16 16v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2" />
+    <path d="M16 12l6 4V8l-6 4z" />
+    <path d="M2 2l20 20" />
+  </svg>
+);
+export const MicIcon = (p) => (
+  <svg {...base} {...p}>
+    <rect x="9" y="2" width="6" height="12" rx="3" />
+    <path d="M19 10v1a7 7 0 0 1-14 0v-1" />
+    <path d="M12 18v4" />
+  </svg>
+);
+export const MicOffIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M9 9v2a3 3 0 0 0 5.1 2.1" />
+    <path d="M15 9.3V5a3 3 0 0 0-5.9-.7" />
+    <path d="M19 10v1a7 7 0 0 1-1.1 3.8M5 10v1a7 7 0 0 0 11 5.7" />
+    <path d="M12 18v4" />
+    <path d="M2 2l20 20" />
+  </svg>
+);

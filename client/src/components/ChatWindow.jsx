@@ -5,7 +5,9 @@ import ConfirmDialog from "./ConfirmDialog.jsx";
 import EmojiPicker from "./EmojiPicker.jsx";
 import GroupInfo from "./GroupInfo.jsx";
 import ImageViewer from "./ImageViewer.jsx";
-import { BackIcon, CloseIcon, ImageIcon, InfoIcon, ReplyIcon, SendIcon, SmileIcon, TrashIcon } from "./Icons.jsx";
+import {
+  BackIcon, CloseIcon, ImageIcon, InfoIcon, PhoneIcon, ReplyIcon, SendIcon, SmileIcon, TrashIcon, VideoIcon,
+} from "./Icons.jsx";
 
 const MAX_IMAGE = 5 * 1024 * 1024; // keep in sync with the server limit
 const DELETE_WINDOW_MS = 48 * 60 * 60 * 1000; // keep in sync with the server
@@ -26,7 +28,7 @@ const breaksGroup = (a, b) =>
 
 export default function ChatWindow({
   convo, user, messages, hasMore, loading, online, typingUserId,
-  onBack, onLoadOlder, onSend, onDelete, onTyping,
+  onBack, onLoadOlder, onSend, onDelete, onTyping, onCall, callBusy,
 }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(null); // { file, preview }
@@ -276,6 +278,28 @@ export default function ChatWindow({
           <div className="name">{title}</div>
           <div className={`status ${typer ? "typing" : ""}`}>{statusText}</div>
         </div>
+        {!convo.isGroup && (
+          <>
+            <button
+              className="icon-btn"
+              onClick={() => onCall("audio")}
+              disabled={callBusy}
+              aria-label="Voice call"
+              title="Voice call"
+            >
+              <PhoneIcon />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => onCall("video")}
+              disabled={callBusy}
+              aria-label="Video call"
+              title="Video call"
+            >
+              <VideoIcon />
+            </button>
+          </>
+        )}
         {convo.isGroup && (
           <button className="icon-btn" onClick={() => setShowInfo(true)} aria-label="Group info" title="Group info">
             <InfoIcon />
